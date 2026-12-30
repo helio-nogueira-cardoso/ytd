@@ -53,10 +53,15 @@ jobs:
           sep=':'; name=ytd; extra=()
           if [[ $RUNNER_OS == Windows ]]; then sep=';'; fi
           if [[ $RUNNER_OS == macOS ]]; then name=YTD; extra=(--osx-bundle-identifier io.github.helio-nogueira-cardoso.ytd); fi
+          # A future yt-dlp may import standard modules that the current one does not.
+          while read -r m; do extra+=(--hidden-import "$m"); done < <(python -c "
+          import sys
+          skip = {'antigravity', 'idlelib', 'lib2to3', 'this', 'turtle', 'turtledemo'}
+          print(*sorted(m for m in sys.stdlib_module_names - skip if not m.startswith('_')), sep='\n')" | tr -d '\r')
           pyinstaller --noconfirm --windowed --name "$name" --icon packaging/ytd.png \
             --add-data "packaging/ytd-256.png${sep}packaging" \
             --add-data "packaging/ytd.ico${sep}packaging" --collect-all customtkinter --hidden-import PIL._tkinter_finder \
-            --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all curl_cffi \
+            --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all curl_cffi --collect-all certifi \
             ${extra[@]+"${extra[@]}"} main.py
 
       - name: Package (Linux)
@@ -67,6 +72,7 @@ jobs:
           packaging/linux/package.sh "$VERSION"
           sudo apt-get install -yq "./dist/ytd_${VERSION}_$(dpkg --print-architecture).deb"
           timeout 90 xvfb-run -a ytd --self-test
+          timeout 240 ytd --update-test
           APPIMAGE_EXTRACT_AND_RUN=1 timeout 90 xvfb-run -a "dist/YTD-$VERSION-$(uname -m).AppImage" --self-test
 
       - name: Package (Windows)
@@ -81,10 +87,12 @@ jobs:
           Compress-Archive dist\ytd "dist\YTD-$env:VERSION-windows-${{ matrix.arch }}-portable.zip"
           $p = Start-Process "dist\YTD-$env:VERSION-windows-${{ matrix.arch }}-setup.exe" '/VERYSILENT /CURRENTUSER /DIR=C:\ytd-test' -Wait -PassThru
           if ($p.ExitCode) { throw "installer exited with $($p.ExitCode)" }
-          $p = Start-Process 'C:\ytd-test\ytd.exe' '--self-test' -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'self-test timed out' }
-          if ($p.ExitCode) { throw "self-test exited with $($p.ExitCode)" }
+          foreach ($test in '--self-test', '--update-test') {
+            $p = Start-Process 'C:\ytd-test\ytd.exe' $test -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "$test timed out" }
+            if ($p.ExitCode) { throw "$test exited with $($p.ExitCode)" }
+          }
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -97,6 +105,7 @@ jobs:
           hdiutil create -volname YTD -srcfolder dmg -ov -format UDZO "$out"
           mnt=$(mktemp -d); hdiutil attach "$out" -nobrowse -mountpoint "$mnt"
           perl -e 'alarm 120; exec @ARGV' "$mnt/YTD.app/Contents/MacOS/YTD" --self-test
+          perl -e 'alarm 240; exec @ARGV' "$mnt/YTD.app/Contents/MacOS/YTD" --update-test
           hdiutil detach "$mnt"
 
       - uses: actions/upload-artifact@v4
@@ -155,6 +164,7 @@ jobs:
                  chmod +x ./*.AppImage; export APPIMAGE_EXTRACT_AND_RUN=1; app=$(ls ./*x86_64.AppImage) ;;
           esac
           timeout 90 xvfb-run -a "$app" --self-test
+          timeout 240 "$app" --update-test
           EOF
           docker run --rm -v "$PWD/pkg:/pkg" "${{ matrix.image }}" bash /pkg/run.sh ${{ matrix.kind }}
 
@@ -179,10 +189,12 @@ jobs:
           $setup = (Get-ChildItem pkg -Recurse -Filter '*-setup.exe').FullName
           $p = Start-Process $setup '/VERYSILENT /CURRENTUSER /DIR=C:\ytd-test' -Wait -PassThru
           if ($p.ExitCode) { throw "installer exited with $($p.ExitCode)" }
-          $p = Start-Process 'C:\ytd-test\ytd.exe' '--self-test' -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'self-test timed out' }
-          if ($p.ExitCode) { throw "self-test exited with $($p.ExitCode)" }
+          foreach ($test in '--self-test', '--update-test') {
+            $p = Start-Process 'C:\ytd-test\ytd.exe' $test -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "$test timed out" }
+            if ($p.ExitCode) { throw "$test exited with $($p.ExitCode)" }
+          }
 
   release:
     needs: [build, test-linux, test-windows]

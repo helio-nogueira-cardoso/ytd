@@ -9,9 +9,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
-import yt_dlp
 from PIL import Image
-from yt_dlp.networking.impersonate import ImpersonateTarget
+
+import engine
 
 try:
     import imageio_ffmpeg
@@ -20,7 +20,9 @@ except Exception:
     FFMPEG_PATH = None
 
 
-__version__ = '2.0.0'
+__version__ = '2.1.0'
+
+ENGINE = engine.Engine()
 
 
 def resource_path(name):
@@ -78,6 +80,7 @@ TRANSLATIONS = {
         'status_downloading_n': 'Downloading {i}/{total}: {url}',
         'status_downloading_pct': 'Downloading... {pct}%  {speed}',
         'status_processing': 'Processing...',
+        'status_updating': 'Updating the downloader...',
         'status_saved': 'Saved: {name}',
         'status_failed': 'Failed: {err}',
         'status_no_file': 'Download finished but the file was not found.',
@@ -115,6 +118,7 @@ TRANSLATIONS = {
         'status_downloading_n': 'Baixando {i}/{total}: {url}',
         'status_downloading_pct': 'Baixando... {pct}%  {speed}',
         'status_processing': 'Processando...',
+        'status_updating': 'Atualizando o baixador...',
         'status_saved': 'Salvo: {name}',
         'status_failed': 'Falha: {err}',
         'status_no_file': 'O download terminou mas o arquivo não foi encontrado.',
@@ -152,6 +156,7 @@ TRANSLATIONS = {
         'status_downloading_n': 'A descarregar {i}/{total}: {url}',
         'status_downloading_pct': 'A descarregar... {pct}%  {speed}',
         'status_processing': 'A processar...',
+        'status_updating': 'A atualizar o programa de transferência...',
         'status_saved': 'Guardado: {name}',
         'status_failed': 'Falhou: {err}',
         'status_no_file': 'A transferência terminou mas o ficheiro não foi encontrado.',
@@ -216,6 +221,7 @@ FORMATS_HLS = {
 def download_video(url, target_dir, progress_hook=None, media='mp4'):
     # YouTube sometimes answers a valid media URL with 403. A new attempt gets
     # fresh URLs; the last ones use HLS, which goes through another endpoint.
+    yt_dlp = ENGINE.load()
     attempts = (FORMATS[media], FORMATS_HLS[media], FORMATS_HLS[media])
     for n, fmt in enumerate(attempts, 1):
         try:
@@ -225,6 +231,33 @@ def download_video(url, target_dir, progress_hook=None, media='mp4'):
         except yt_dlp.utils.DownloadError as e:
             if n == len(attempts) or 'HTTP Error 403' not in str(e):
                 raise
+
+
+def download_with_update(url, target_dir, progress_hook=None, media='mp4', on_update=None):
+    # Most lasting failures come from a YouTube change that a newer yt-dlp
+    # already handles, so look for one before giving up.
+    try:
+        return download_video(url, target_dir, progress_hook, media)
+    except Exception:
+        used = ENGINE.loaded
+        if on_update:
+            on_update()
+        update_engine(force=True)
+        if ENGINE.version == used:
+            raise
+    return download_video(url, target_dir, progress_hook, media)
+
+
+def update_engine(force=False):
+    # From source, pip manages yt-dlp.
+    if not getattr(sys, 'frozen', False):
+        return
+    try:
+        ENGINE.update(force)
+    except Exception as e:
+        # Offline or PyPI unavailable: keep the current copy and try again later.
+        if sys.stderr:
+            print(f'yt-dlp update failed: {e}', file=sys.stderr)
 
 
 def _download_audio(url, target_dir, fmt, progress_hook=None):
@@ -240,6 +273,7 @@ def _download_audio(url, target_dir, fmt, progress_hook=None):
 
 
 def _download_once(url, target_dir, fmt, progress_hook=None, media='mp4'):
+    yt_dlp = ENGINE.load()
     ydl_opts = {
         'format': fmt,
         'outtmpl': os.path.join(target_dir, '%(title).120s [%(id)s].%(ext)s'),
@@ -247,7 +281,7 @@ def _download_once(url, target_dir, fmt, progress_hook=None, media='mp4'):
         'quiet': True,
         'no_warnings': True,
         'noprogress': True,
-        'impersonate': ImpersonateTarget('chrome'),
+        'impersonate': yt_dlp.networking.impersonate.ImpersonateTarget('chrome'),
         'restrictfilenames': True,
     }
     if media == 'mp3':
@@ -327,6 +361,7 @@ class App(ctk.CTk):
         self._apply_language()
 
         self.after(150, self._ensure_download_dir)
+        self.after(500, self._refresh_engine)
 
     def t(self, key, **kwargs):
         translations = TRANSLATIONS.get(self._language, TRANSLATIONS['en'])
@@ -447,7 +482,20 @@ class App(ctk.CTk):
         self._language_menu.grid(row=0, column=0, padx=(0, 8))
         self._theme_menu = self._option_menu(footer, self._on_theme, 130)
         self._theme_menu.grid(row=0, column=1)
-        ctk.CTkLabel(footer, text=f'v{__version__}', font=self._font(12), text_color=MUTED).grid(row=0, column=3)
+        self._version_label = ctk.CTkLabel(footer, font=self._font(12), text_color=MUTED)
+        self._version_label.grid(row=0, column=3)
+        self._show_versions()
+
+    def _show_versions(self):
+        self._version_label.configure(text=f'v{__version__}  ·  yt-dlp {ENGINE.version}')
+
+    def _refresh_engine(self):
+        def work():
+            update_engine()
+            self.after(0, self._show_versions)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.after(engine.CHECK_EVERY * 1000, self._refresh_engine)
 
     def _on_resize(self, _event):
         width = int(self._status.master.winfo_width() / self._get_window_scaling()) - 44
@@ -606,7 +654,10 @@ class App(ctk.CTk):
             else:
                 self.after(0, self._update_progress, 0, self.t('status_fetching'))
             try:
-                filepath, info = download_video(url, target_dir, progress_hook=self._progress_hook, media=media)
+                filepath, info = download_with_update(
+                    url, target_dir, self._progress_hook, media,
+                    on_update=lambda: self.after(0, self._update_progress, 0, self.t('status_updating')),
+                )
                 if filepath and os.path.exists(filepath):
                     succeeded.append((url, filepath, info or {}))
                 else:
@@ -634,6 +685,7 @@ class App(ctk.CTk):
 
     def _on_done(self, succeeded, failed, total):
         self._busy = False
+        self._show_versions()
         for w in (self._btn, self._mode_switch, self._format_switch):
             w.configure(state='normal')
 
@@ -670,13 +722,20 @@ def self_test():
     app.update_idletasks()
     app.destroy()
     subprocess.run([FFMPEG_PATH, '-version'], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-    with yt_dlp.YoutubeDL({'impersonate': ImpersonateTarget('chrome'), 'quiet': True}):
+    yt_dlp = ENGINE.load()
+    with yt_dlp.YoutubeDL({'impersonate': yt_dlp.networking.impersonate.ImpersonateTarget('chrome'), 'quiet': True}):
         pass
 
 
 def main():
     if '--self-test' in sys.argv:
         self_test()
+        return
+    if '--update-test' in sys.argv:
+        engine.update_test()
+        return
+    if '--verify-engine' in sys.argv:
+        engine.verify(sys.argv[sys.argv.index('--verify-engine') + 1])
         return
     App().mainloop()
 
