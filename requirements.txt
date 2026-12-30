@@ -1,2 +1,2 @@
-yt-dlp[default,curl-cffi]
+yt-dlp[default,curl-cffi]>=2026.12.12
 imageio-ffmpeg

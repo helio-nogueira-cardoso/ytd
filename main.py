@@ -191,10 +191,26 @@ def truncate(text, n=60):
     return text if len(text) <= n else text[: n - 1] + '…'
 
 
+FORMAT_DEFAULT = 'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b'
+FORMAT_HLS = 'bv*[vcodec^=avc1][protocol^=m3u8]+ba[protocol^=m3u8]/' + FORMAT_DEFAULT
+
+
 def download_video(url, target_dir, progress_hook=None):
+    # YouTube sometimes answers a valid media URL with 403. A new attempt gets
+    # fresh URLs; the last ones use HLS, which goes through another endpoint.
+    attempts = (FORMAT_DEFAULT, FORMAT_HLS, FORMAT_HLS)
+    for n, fmt in enumerate(attempts, 1):
+        try:
+            return _download_once(url, target_dir, fmt, progress_hook)
+        except yt_dlp.utils.DownloadError as e:
+            if n == len(attempts) or 'HTTP Error 403' not in str(e):
+                raise
+
+
+def _download_once(url, target_dir, fmt, progress_hook=None):
     outtmpl = os.path.join(target_dir, '%(title).120s [%(id)s].%(ext)s')
     ydl_opts = {
-        'format': 'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b',
+        'format': fmt,
         'outtmpl': outtmpl,
         'noplaylist': True,
         'quiet': True,
