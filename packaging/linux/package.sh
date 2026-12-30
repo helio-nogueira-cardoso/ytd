@@ -14,6 +14,10 @@ here=$(pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Fonts must come from the system: an old bundled fontconfig cannot read the
+# configuration of newer distros and the window fails to open.
+rm -f dist/ytd/_internal/lib{fontconfig,freetype,expat,uuid,png16,brotlicommon,brotlidec}.so*
+
 # Files shared by .deb and .rpm
 root=$work/root
 mkdir -p "$root/opt" "$root/usr/bin" "$root/usr/share/applications" \
@@ -34,7 +38,7 @@ Version: $version
 Section: video
 Priority: optional
 Architecture: $debarch
-Depends: libc6 (>= 2.35), libx11-6, libxext6, libxrender1, libfontconfig1
+Depends: libc6 (>= 2.35), libx11-6, libxext6, libxrender1, libfontconfig1, libfreetype6
 Installed-Size: $(du -sk "$root" | cut -f1)
 Maintainer: Hélio Nogueira Cardoso <helio-nogueira-cardoso@users.noreply.github.com>
 Homepage: https://github.com/helio-nogueira-cardoso/ytd
@@ -57,7 +61,7 @@ Summary: Small desktop YouTube downloader
 License: LicenseRef-Unspecified
 URL: https://github.com/helio-nogueira-cardoso/ytd
 AutoReqProv: no
-Requires: libc.so.6(GLIBC_2.35)(64bit), libX11.so.6()(64bit), libXext.so.6()(64bit), libXrender.so.1()(64bit), libfontconfig.so.1()(64bit)
+Requires: libc.so.6(GLIBC_2.35)(64bit), libX11.so.6()(64bit), libXext.so.6()(64bit), libXrender.so.1()(64bit), libfontconfig.so.1()(64bit), libfreetype.so.6()(64bit)
 %description
 Paste a URL and get the best MP4. Bundles yt-dlp and ffmpeg.
 %install
