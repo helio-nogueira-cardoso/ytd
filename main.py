@@ -3,11 +3,14 @@ import locale
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 
+import customtkinter as ctk
 import yt_dlp
+from PIL import Image
 from yt_dlp.networking.impersonate import ImpersonateTarget
 
 try:
@@ -55,21 +58,13 @@ def save_config(data):
 TRANSLATIONS = {
     'en': {
         'app_title': 'YouTube Downloader',
-        'subtitle': 'Paste one URL or many (one per line) and grab the best MP4.',
+        'subtitle': 'Paste a link and save it as video or audio.',
         'tab_single': 'Single',
         'tab_batch': 'Batch',
-        'batch_hint': 'One URL per line:',
         'btn_download': 'Download',
         'btn_download_all': 'Download all',
-        'menu_settings': 'Settings',
-        'menu_folder': 'Download folder...',
-        'menu_language': 'Language',
-        'menu_quit': 'Quit',
-        'lang_en': 'English',
-        'lang_pt_br': 'Português',
-        'lang_pt_pt': 'Português (Portugal)',
         'init_title': 'First-time setup',
-        'init_body': 'Before downloading the first video, choose the folder where files will be saved.\n\nYou can change this later in Settings → Download folder...',
+        'init_body': 'Before downloading the first video, choose the folder where files will be saved.\n\nYou can change this later with the "Change..." button.',
         'dialog_folder': 'Choose download folder',
         'err_create_folder': 'Could not create folder:\n{e}',
         'err_dialog_title': 'Error',
@@ -89,24 +84,24 @@ TRANSLATIONS = {
         'status_batch_done': '{ok} of {total} videos downloaded.',
         'failed_header': 'Failed:',
         'reason_no_file': 'file not found after download',
+        'format_mp4': 'MP4 · Video',
+        'format_mp3': 'MP3 · Audio',
+        'url_hint': 'Paste a YouTube link',
+        'btn_open': 'Open',
+        'btn_change': 'Change...',
+        'theme_system': 'System theme',
+        'theme_light': 'Light',
+        'theme_dark': 'Dark',
     },
     'pt-BR': {
         'app_title': 'YouTube Downloader',
-        'subtitle': 'Cole uma URL ou várias (uma por linha) e baixe o melhor MP4.',
+        'subtitle': 'Cole um link e salve como vídeo ou áudio.',
         'tab_single': 'Único',
         'tab_batch': 'Lote',
-        'batch_hint': 'Uma URL por linha:',
-        'btn_download': 'Download',
+        'btn_download': 'Baixar',
         'btn_download_all': 'Baixar todos',
-        'menu_settings': 'Configurações',
-        'menu_folder': 'Pasta de download...',
-        'menu_language': 'Idioma',
-        'menu_quit': 'Sair',
-        'lang_en': 'English',
-        'lang_pt_br': 'Português',
-        'lang_pt_pt': 'Português (Portugal)',
         'init_title': 'Configuração inicial',
-        'init_body': 'Antes de baixar o primeiro vídeo, escolha a pasta onde os arquivos serão salvos.\n\nVocê pode mudar isso depois em Configurações → Pasta de download...',
+        'init_body': 'Antes de baixar o primeiro vídeo, escolha a pasta onde os arquivos serão salvos.\n\nVocê pode mudar isso depois no botão "Alterar...".',
         'dialog_folder': 'Escolha a pasta de download',
         'err_create_folder': 'Não foi possível criar a pasta:\n{e}',
         'err_dialog_title': 'Erro',
@@ -126,24 +121,24 @@ TRANSLATIONS = {
         'status_batch_done': '{ok} de {total} vídeos baixados.',
         'failed_header': 'Falharam:',
         'reason_no_file': 'arquivo não encontrado após download',
+        'format_mp4': 'MP4 · Vídeo',
+        'format_mp3': 'MP3 · Áudio',
+        'url_hint': 'Cole um link do YouTube',
+        'btn_open': 'Abrir',
+        'btn_change': 'Alterar...',
+        'theme_system': 'Tema do sistema',
+        'theme_light': 'Claro',
+        'theme_dark': 'Escuro',
     },
     'pt-PT': {
         'app_title': 'YouTube Downloader',
-        'subtitle': 'Cole um URL ou vários (um por linha) e descarregue o melhor MP4.',
+        'subtitle': 'Cole um link e guarde como vídeo ou áudio.',
         'tab_single': 'Único',
         'tab_batch': 'Lote',
-        'batch_hint': 'Um URL por linha:',
         'btn_download': 'Descarregar',
         'btn_download_all': 'Descarregar todos',
-        'menu_settings': 'Definições',
-        'menu_folder': 'Pasta de transferências...',
-        'menu_language': 'Idioma',
-        'menu_quit': 'Sair',
-        'lang_en': 'English',
-        'lang_pt_br': 'Português',
-        'lang_pt_pt': 'Português (Portugal)',
         'init_title': 'Configuração inicial',
-        'init_body': 'Antes de descarregar o primeiro vídeo, escolha a pasta onde os ficheiros serão guardados.\n\nPode alterar isto mais tarde em Definições → Pasta de transferências...',
+        'init_body': 'Antes de descarregar o primeiro vídeo, escolha a pasta onde os ficheiros serão guardados.\n\nPode alterar isto mais tarde no botão "Alterar...".',
         'dialog_folder': 'Escolha a pasta de transferências',
         'err_create_folder': 'Não foi possível criar a pasta:\n{e}',
         'err_dialog_title': 'Erro',
@@ -163,6 +158,14 @@ TRANSLATIONS = {
         'status_batch_done': '{ok} de {total} vídeos descarregados.',
         'failed_header': 'Falharam:',
         'reason_no_file': 'ficheiro não encontrado após transferência',
+        'format_mp4': 'MP4 · Vídeo',
+        'format_mp3': 'MP3 · Áudio',
+        'url_hint': 'Cole um link do YouTube',
+        'btn_open': 'Abrir',
+        'btn_change': 'Alterar...',
+        'theme_system': 'Tema do sistema',
+        'theme_light': 'Claro',
+        'theme_dark': 'Escuro',
     },
 }
 
@@ -200,71 +203,127 @@ def truncate(text, n=60):
     return text if len(text) <= n else text[: n - 1] + '…'
 
 
-FORMAT_DEFAULT = 'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b'
-FORMAT_HLS = 'bv*[vcodec^=avc1][protocol^=m3u8]+ba[protocol^=m3u8]/' + FORMAT_DEFAULT
+FORMATS = {
+    'mp4': 'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b',
+    'mp3': 'ba[acodec^=mp4a]/ba/b',
+}
+FORMATS_HLS = {
+    'mp4': 'bv*[vcodec^=avc1][protocol^=m3u8]+ba[protocol^=m3u8]/' + FORMATS['mp4'],
+    'mp3': 'ba[protocol^=m3u8]/' + FORMATS['mp3'],
+}
 
 
-def download_video(url, target_dir, progress_hook=None):
+def download_video(url, target_dir, progress_hook=None, media='mp4'):
     # YouTube sometimes answers a valid media URL with 403. A new attempt gets
     # fresh URLs; the last ones use HLS, which goes through another endpoint.
-    attempts = (FORMAT_DEFAULT, FORMAT_HLS, FORMAT_HLS)
+    attempts = (FORMATS[media], FORMATS_HLS[media], FORMATS_HLS[media])
     for n, fmt in enumerate(attempts, 1):
         try:
-            return _download_once(url, target_dir, fmt, progress_hook)
+            if media == 'mp3':
+                return _download_audio(url, target_dir, fmt, progress_hook)
+            return _download_once(url, target_dir, fmt, progress_hook, media)
         except yt_dlp.utils.DownloadError as e:
             if n == len(attempts) or 'HTTP Error 403' not in str(e):
                 raise
 
 
-def _download_once(url, target_dir, fmt, progress_hook=None):
-    outtmpl = os.path.join(target_dir, '%(title).120s [%(id)s].%(ext)s')
+def _download_audio(url, target_dir, fmt, progress_hook=None):
+    # The audio track may arrive as .mp4 and is deleted after the conversion.
+    # Working in a private folder keeps it from replacing the user's own video.
+    with tempfile.TemporaryDirectory(prefix='.ytd-', dir=target_dir) as work_dir:
+        filepath, info = _download_once(url, work_dir, fmt, progress_hook, 'mp3')
+        if not filepath or not os.path.exists(filepath):
+            return None, info
+        final = os.path.join(target_dir, os.path.basename(filepath))
+        os.replace(filepath, final)
+        return final, info
+
+
+def _download_once(url, target_dir, fmt, progress_hook=None, media='mp4'):
     ydl_opts = {
         'format': fmt,
-        'outtmpl': outtmpl,
+        'outtmpl': os.path.join(target_dir, '%(title).120s [%(id)s].%(ext)s'),
         'noplaylist': True,
         'quiet': True,
         'no_warnings': True,
-        'merge_output_format': 'mp4',
+        'noprogress': True,
         'impersonate': ImpersonateTarget('chrome'),
         'restrictfilenames': True,
     }
+    if media == 'mp3':
+        ydl_opts['postprocessors'] = [
+            {'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3', 'preferredquality': '192'},
+            {'key': 'FFmpegMetadata'},
+        ]
+    else:
+        ydl_opts['merge_output_format'] = 'mp4'
     if FFMPEG_PATH:
         ydl_opts['ffmpeg_location'] = FFMPEG_PATH
     if progress_hook:
         ydl_opts['progress_hooks'] = [progress_hook]
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
-        filepath = ydl.prepare_filename(info)
-    if not os.path.exists(filepath):
-        base, _ = os.path.splitext(filepath)
-        for ext in ('.mp4', '.mkv', '.webm', '.m4a'):
-            candidate = base + ext
-            if os.path.exists(candidate):
-                filepath = candidate
-                break
-    return filepath, info if isinstance(info, dict) else {}
+    if not isinstance(info, dict):
+        return None, {}
+    done = info.get('requested_downloads') or [{}]
+    return done[0].get('filepath'), info
 
 
-class App(tk.Tk):
+def shorten_path(path, n=52):
+    home = os.path.expanduser('~')
+    if path == home or path.startswith(home + os.sep):
+        path = '~' + path[len(home):]
+    return path if len(path) <= n else '…' + path[-(n - 1):]
+
+
+def system_env():
+    # PyInstaller points LD_LIBRARY_PATH at the bundle; other programs need the original.
+    env = dict(os.environ)
+    original = env.pop('LD_LIBRARY_PATH_ORIG', None)
+    if original is not None:
+        env['LD_LIBRARY_PATH'] = original
+    elif getattr(sys, 'frozen', False):
+        env.pop('LD_LIBRARY_PATH', None)
+    return env
+
+
+ACCENT = ('#c4302b', '#d63c36')
+ACCENT_HOVER = ('#a32622', '#b8302b')
+BG = ('#f4f4f6', '#151518')
+CARD = ('#ffffff', '#202024')
+FIELD = ('#f4f4f6', '#2a2a30')
+BORDER = ('#dedee3', '#34343b')
+TRACK = ('#e6e6eb', '#2a2a30')
+SELECTED = ('#ffffff', '#4a4a54')
+TEXT = ('#1b1b1f', '#f2f2f5')
+MUTED = ('#6b6b75', '#9d9da8')
+OK = ('#1c7c3c', '#5fd08a')
+WARN = ('#9a5b00', '#f0b45a')
+ERR = ('#b3261e', '#ff8a80')
+LANGUAGES = {'English': 'en', 'Português': 'pt-BR', 'Português (Portugal)': 'pt-PT'}
+THEMES = ('system', 'light', 'dark')
+
+
+class App(ctk.CTk):
     def __init__(self):
-        super().__init__(className='Ytd')
-        try:
-            self._icon = tk.PhotoImage(file=resource_path('ytd-256.png'))
-            self.iconphoto(True, self._icon)
-        except tk.TclError:
-            pass
-        self.geometry('600x460')
-        self.minsize(600, 440)
-        self.configure(padx=24, pady=20)
-
         self.config_data = load_config()
+        self._theme = self.config_data.get('theme')
+        if self._theme not in THEMES:
+            self._theme = 'system'
+        ctk.set_appearance_mode(self._theme)
+        super().__init__(className='Ytd', fg_color=BG)
+        self._set_icon()
+        self.geometry('680x600')
+        self.minsize(620, 560)
+
         self._language = self.config_data.get('language') or detect_language()
         if self._language not in TRANSLATIONS:
             self._language = 'en'
-        self._language_var = tk.StringVar(value=self._language)
+        self._media = 'mp3' if self.config_data.get('format') == 'mp3' else 'mp4'
+        self._mode = 'single'
+        self._busy = False
 
         self._build_widgets()
-        self._build_menu()
         self._apply_language()
 
         self.after(150, self._ensure_download_dir)
@@ -274,118 +333,198 @@ class App(tk.Tk):
         text = translations.get(key) or TRANSLATIONS['en'].get(key, key)
         return text.format(**kwargs) if kwargs else text
 
-    def _build_menu(self):
-        menubar = tk.Menu(self)
+    def _set_icon(self):
+        try:
+            if sys.platform == 'win32':
+                self.iconbitmap(resource_path('ytd.ico'))
+            else:
+                self._icon = tk.PhotoImage(file=resource_path('ytd-256.png'))
+                self.iconphoto(True, self._icon)
+        except tk.TclError:
+            pass
 
-        settings = tk.Menu(menubar, tearoff=0)
-        settings.add_command(label=self.t('menu_folder'), command=self._configure_download_dir)
+    def _font(self, size, weight='normal'):
+        return ctk.CTkFont(size=size, weight=weight)
 
-        language = tk.Menu(settings, tearoff=0)
-        language.add_radiobutton(label=self.t('lang_en'), value='en', variable=self._language_var, command=lambda: self._set_language('en'))
-        language.add_radiobutton(label=self.t('lang_pt_br'), value='pt-BR', variable=self._language_var, command=lambda: self._set_language('pt-BR'))
-        language.add_radiobutton(label=self.t('lang_pt_pt'), value='pt-PT', variable=self._language_var, command=lambda: self._set_language('pt-PT'))
-        settings.add_cascade(label=self.t('menu_language'), menu=language)
+    def _segmented(self, parent, command):
+        return ctk.CTkSegmentedButton(
+            parent, command=command, height=34, corner_radius=8, font=self._font(13, 'bold'),
+            fg_color=TRACK, unselected_color=TRACK, unselected_hover_color=BORDER,
+            selected_color=SELECTED, selected_hover_color=SELECTED, text_color=TEXT,
+        )
 
-        settings.add_separator()
-        settings.add_command(label=self.t('menu_quit'), command=self.destroy)
+    def _secondary_button(self, parent, command, width=90):
+        return ctk.CTkButton(
+            parent, command=command, width=width, height=30, corner_radius=8, font=self._font(12),
+            fg_color=FIELD, hover_color=BORDER, text_color=TEXT,
+        )
 
-        menubar.add_cascade(label=self.t('menu_settings'), menu=settings)
-        self.config(menu=menubar)
+    def _option_menu(self, parent, command, width):
+        return ctk.CTkOptionMenu(
+            parent, command=command, width=width, height=30, corner_radius=8, font=self._font(12),
+            dropdown_font=self._font(12), fg_color=CARD, button_color=CARD, button_hover_color=BORDER,
+            text_color=TEXT, dropdown_fg_color=CARD, dropdown_text_color=TEXT, dropdown_hover_color=FIELD,
+        )
 
     def _build_widgets(self):
-        self._title_label = tk.Label(self, font=('Helvetica', 18, 'bold'))
-        self._title_label.pack(anchor='w')
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
 
-        self._sub_label = tk.Label(self, fg='#666')
-        self._sub_label.pack(anchor='w', pady=(2, 12))
+        header = ctk.CTkFrame(self, fg_color='transparent')
+        header.grid(row=0, column=0, sticky='ew', padx=28, pady=(24, 16))
+        header.grid_columnconfigure(1, weight=1)
+        try:
+            image = ctk.CTkImage(Image.open(resource_path('ytd-256.png')), size=(46, 46))
+            ctk.CTkLabel(header, image=image, text='').grid(row=0, column=0, rowspan=2, padx=(0, 14))
+        except OSError:
+            pass
+        self._title_label = ctk.CTkLabel(header, font=self._font(22, 'bold'), text_color=TEXT, anchor='w', height=26)
+        self._title_label.grid(row=0, column=1, sticky='ew')
+        self._sub_label = ctk.CTkLabel(header, font=self._font(13), text_color=MUTED, anchor='w', height=20)
+        self._sub_label.grid(row=1, column=1, sticky='ew')
 
-        self._notebook = ttk.Notebook(self)
-        self._notebook.pack(fill='x')
+        card = ctk.CTkFrame(self, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
+        card.grid(row=1, column=0, sticky='nsew', padx=28)
+        card.grid_columnconfigure(0, weight=1)
+        self._card = card
 
-        self._buttons = []
-        self._build_single_tab()
-        self._build_batch_tab()
+        top = ctk.CTkFrame(card, fg_color='transparent')
+        top.grid(row=0, column=0, sticky='ew', padx=20, pady=(18, 12))
+        top.grid_columnconfigure(0, weight=1)
+        self._mode_switch = self._segmented(top, self._on_mode)
+        self._mode_switch.grid(row=0, column=0, sticky='w')
+        self._format_switch = self._segmented(top, self._on_format)
+        self._format_switch.grid(row=0, column=1, sticky='e')
 
-        self._progress = ttk.Progressbar(self, mode='determinate', maximum=100)
-        self._progress.pack(fill='x', pady=(14, 6))
+        inputs = ctk.CTkFrame(card, fg_color='transparent')
+        inputs.grid(row=1, column=0, sticky='nsew', padx=20)
+        inputs.grid_columnconfigure(0, weight=1)
+        inputs.grid_rowconfigure(0, weight=1)
+        self._url_entry = ctk.CTkEntry(
+            inputs, height=44, corner_radius=10, font=self._font(14), fg_color=FIELD, border_color=BORDER,
+            border_width=1, text_color=TEXT, placeholder_text_color=MUTED,
+        )
+        self._url_entry.grid(row=0, column=0, sticky='new')
+        self._url_entry.bind('<Return>', lambda _e: self._start())
+        self._batch_text = ctk.CTkTextbox(
+            inputs, height=130, corner_radius=10, font=self._font(13), fg_color=FIELD, border_color=BORDER,
+            border_width=1, text_color=TEXT, wrap='none', undo=True,
+        )
 
-        self._status_var = tk.StringVar(value='')
-        self._status = tk.Label(self, textvariable=self._status_var, fg='#666', anchor='w', justify='left', wraplength=550)
-        self._status.pack(fill='x')
+        self._btn = ctk.CTkButton(
+            card, height=44, corner_radius=10, font=self._font(15, 'bold'), command=self._start,
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color='#ffffff', text_color_disabled='#f1d5d3',
+        )
+        self._btn.grid(row=2, column=0, sticky='ew', padx=20, pady=(14, 14))
 
-        self._info_var = tk.StringVar(value='')
-        self._info_label = tk.Label(self, textvariable=self._info_var, fg='#222', anchor='w', justify='left', wraplength=550)
-        self._info_label.pack(fill='x', pady=(6, 0))
+        self._progress = ctk.CTkProgressBar(card, height=8, corner_radius=4, fg_color=TRACK, progress_color=TRACK)
+        self._progress.grid(row=3, column=0, sticky='ew', padx=20)
+        self._set_progress(0)
 
-        self._folder_var = tk.StringVar(value='')
-        folder = tk.Label(self, textvariable=self._folder_var, fg='#888', anchor='w', justify='left', wraplength=550)
-        folder.pack(fill='x', side='bottom', pady=(8, 0))
+        self._status = ctk.CTkLabel(card, text='', font=self._font(13), text_color=MUTED, anchor='w', justify='left')
+        self._status.grid(row=4, column=0, sticky='ew', padx=20, pady=(8, 0))
+        self._info = ctk.CTkLabel(card, text='', font=self._font(13), text_color=TEXT, anchor='w', justify='left')
+        self._info.grid(row=5, column=0, sticky='ew', padx=20, pady=(0, 14))
+        card.bind('<Configure>', self._on_resize)
 
-    def _build_single_tab(self):
-        self._tab_single = ttk.Frame(self._notebook, padding=10)
-        self._notebook.add(self._tab_single, text='')
+        folder = ctk.CTkFrame(self, fg_color='transparent')
+        folder.grid(row=2, column=0, sticky='ew', padx=28, pady=(14, 0))
+        folder.grid_columnconfigure(0, weight=1)
+        self._folder_label = ctk.CTkLabel(folder, font=self._font(12), text_color=MUTED, anchor='w')
+        self._folder_label.grid(row=0, column=0, sticky='ew', padx=(0, 10))
+        self._btn_open = self._secondary_button(folder, self._open_folder)
+        self._btn_open.configure(fg_color=CARD)
+        self._btn_open.grid(row=0, column=1, padx=(0, 8))
+        self._btn_change = self._secondary_button(folder, self._configure_download_dir)
+        self._btn_change.configure(fg_color=CARD)
+        self._btn_change.grid(row=0, column=2)
 
-        row = tk.Frame(self._tab_single)
-        row.pack(fill='x')
+        footer = ctk.CTkFrame(self, fg_color='transparent')
+        footer.grid(row=3, column=0, sticky='ew', padx=28, pady=(10, 18))
+        footer.grid_columnconfigure(2, weight=1)
+        self._language_menu = self._option_menu(footer, self._on_language, 170)
+        self._language_menu.configure(values=list(LANGUAGES))
+        self._language_menu.grid(row=0, column=0, padx=(0, 8))
+        self._theme_menu = self._option_menu(footer, self._on_theme, 130)
+        self._theme_menu.grid(row=0, column=1)
+        ctk.CTkLabel(footer, text=f'v{__version__}', font=self._font(12), text_color=MUTED).grid(row=0, column=3)
 
-        self._url_var = tk.StringVar()
-        entry = tk.Entry(row, textvariable=self._url_var)
-        entry.pack(side='left', fill='x', expand=True, padx=(0, 8), ipady=6)
-        entry.bind('<Return>', lambda _e: self._start_single())
-        entry.focus_set()
-
-        self._btn_single = tk.Button(row, width=12, command=self._start_single)
-        self._btn_single.pack(side='left')
-        self._buttons.append(self._btn_single)
-
-    def _build_batch_tab(self):
-        self._tab_batch = ttk.Frame(self._notebook, padding=10)
-        self._notebook.add(self._tab_batch, text='')
-
-        self._batch_hint = tk.Label(self._tab_batch, fg='#666', anchor='w')
-        self._batch_hint.pack(fill='x', pady=(0, 4))
-
-        text_frame = tk.Frame(self._tab_batch)
-        text_frame.pack(fill='both', expand=True)
-
-        self._batch_text = tk.Text(text_frame, height=6, wrap='none', undo=True)
-        scroll = ttk.Scrollbar(text_frame, orient='vertical', command=self._batch_text.yview)
-        self._batch_text.configure(yscrollcommand=scroll.set)
-        self._batch_text.pack(side='left', fill='both', expand=True)
-        scroll.pack(side='right', fill='y')
-
-        self._btn_batch = tk.Button(self._tab_batch, width=14, command=self._start_batch)
-        self._btn_batch.pack(pady=(8, 0), anchor='e')
-        self._buttons.append(self._btn_batch)
+    def _on_resize(self, _event):
+        width = int(self._status.master.winfo_width() / self._get_window_scaling()) - 44
+        if width > 100 and width != getattr(self, '_wrap', None):
+            self._wrap = width
+            self._status.configure(wraplength=width)
+            self._info.configure(wraplength=width)
 
     def _apply_language(self):
         self.title(self.t('app_title'))
-        self._title_label.config(text=self.t('app_title'))
-        self._sub_label.config(text=self.t('subtitle'))
-        self._notebook.tab(self._tab_single, text=self.t('tab_single'))
-        self._notebook.tab(self._tab_batch, text=self.t('tab_batch'))
-        self._batch_hint.config(text=self.t('batch_hint'))
-        self._btn_single.config(text=self.t('btn_download'))
-        self._btn_batch.config(text=self.t('btn_download_all'))
-        self._build_menu()
+        self._title_label.configure(text=self.t('app_title'))
+        self._sub_label.configure(text=self.t('subtitle'))
+        self._modes = {self.t('tab_single'): 'single', self.t('tab_batch'): 'batch'}
+        self._mode_switch.configure(values=list(self._modes))
+        self._formats = {self.t('format_mp4'): 'mp4', self.t('format_mp3'): 'mp3'}
+        self._format_switch.configure(values=list(self._formats))
+        self._format_switch.set(self.t('format_' + self._media))
+        self._url_entry.configure(placeholder_text=self.t('url_hint'))
+        self._btn_open.configure(text=self.t('btn_open'))
+        self._btn_change.configure(text=self.t('btn_change'))
+        self._language_menu.set(next(k for k, v in LANGUAGES.items() if v == self._language))
+        self._themes = {self.t('theme_' + name): name for name in THEMES}
+        self._theme_menu.configure(values=list(self._themes))
+        self._theme_menu.set(self.t('theme_' + self._theme))
+        self._show_mode()
         self._update_folder_label()
 
-    def _set_language(self, lang):
-        if lang not in TRANSLATIONS:
-            return
-        self._language = lang
-        self._language_var.set(lang)
-        self.config_data['language'] = lang
+    def _save(self, key, value):
+        self.config_data[key] = value
         save_config(self.config_data)
+
+    def _on_language(self, name):
+        self._language = LANGUAGES[name]
+        self._save('language', self._language)
         self._apply_language()
 
-    def _set_status(self, text, color='#666'):
-        self._status_var.set(text)
-        self._status.config(fg=color)
+    def _on_theme(self, label):
+        self._theme = self._themes[label]
+        ctk.set_appearance_mode(self._theme)
+        self._save('theme', self._theme)
+
+    def _on_format(self, label):
+        self._media = self._formats[label]
+        self._save('format', self._media)
+        self._update_button()
+
+    def _on_mode(self, label):
+        self._mode = self._modes[label]
+        self._show_mode()
+
+    def _show_mode(self):
+        self._mode_switch.set(self.t('tab_' + self._mode))
+        # The text box grows with the window; the single field leaves the space at the bottom.
+        self._card.grid_rowconfigure(1, weight=int(self._mode == 'batch'))
+        self._card.grid_rowconfigure(6, weight=int(self._mode == 'single'))
+        if self._mode == 'single':
+            self._batch_text.grid_forget()
+            self._url_entry.grid(row=0, column=0, sticky='new')
+        else:
+            self._url_entry.grid_forget()
+            self._batch_text.grid(row=0, column=0, sticky='nsew')
+        self._update_button()
+
+    def _update_button(self):
+        key = 'btn_download' if self._mode == 'single' else 'btn_download_all'
+        self._btn.configure(text=f'{self.t(key)}  ·  {self._media.upper()}')
+
+    def _set_progress(self, fraction):
+        self._progress.configure(progress_color=ACCENT if fraction > 0 else TRACK)
+        self._progress.set(fraction)
+
+    def _set_status(self, text, color=MUTED):
+        self._status.configure(text=text, text_color=color)
 
     def _update_folder_label(self):
         path = self.config_data.get('download_dir')
-        self._folder_var.set(self.t('folder_saving_to', path=path) if path else self.t('folder_unconfigured'))
+        self._folder_label.configure(text=self.t('folder_saving_to', path=shorten_path(path)) if path else self.t('folder_unconfigured'))
 
     def _current_dir_valid(self):
         path = self.config_data.get('download_dir')
@@ -412,40 +551,52 @@ class App(tk.Tk):
         except OSError as e:
             messagebox.showerror(self.t('err_dialog_title'), self.t('err_create_folder', e=e), parent=self)
             return
-        self.config_data['download_dir'] = chosen
-        save_config(self.config_data)
+        self._save('download_dir', chosen)
         self._update_folder_label()
 
-    def _start_single(self):
-        url = self._url_var.get().strip()
-        if not url:
-            self._set_status(self.t('err_no_url'), color='#a00')
-            return
-        self._dispatch([url])
-
-    def _start_batch(self):
-        text = self._batch_text.get('1.0', 'end').strip()
-        urls = [line.strip() for line in text.split('\n') if line.strip()]
-        if not urls:
-            self._set_status(self.t('err_no_urls_batch'), color='#a00')
-            return
-        self._dispatch(urls)
-
-    def _dispatch(self, urls):
+    def _open_folder(self):
         if not self._current_dir_valid():
-            self._set_status(self.t('err_no_folder'), color='#a00')
+            self._set_status(self.t('err_no_folder'), ERR)
+            return
+        path = self.config_data['download_dir']
+        try:
+            if sys.platform == 'win32':
+                os.startfile(path)
+            elif sys.platform == 'darwin':
+                subprocess.Popen(['open', path])
+            else:
+                subprocess.Popen(['xdg-open', path], env=system_env())
+        except OSError as e:
+            self._set_status(str(e), ERR)
+
+    def _start(self):
+        if self._busy:
+            return
+        if self._mode == 'single':
+            urls = [self._url_entry.get().strip()]
+            missing = 'err_no_url'
+        else:
+            urls = [line.strip() for line in self._batch_text.get('1.0', 'end').split('\n')]
+            missing = 'err_no_urls_batch'
+        urls = [u for u in urls if u]
+        if not urls:
+            self._set_status(self.t(missing), ERR)
+            return
+        if not self._current_dir_valid():
+            self._set_status(self.t('err_no_folder'), ERR)
             self._ensure_download_dir()
             if not self._current_dir_valid():
                 return
-        target_dir = self.config_data['download_dir']
-        self._info_var.set('')
-        for b in self._buttons:
-            b.config(state='disabled')
-        self._progress['value'] = 0
+        self._busy = True
+        self._info.configure(text='')
+        for w in (self._btn, self._mode_switch, self._format_switch):
+            w.configure(state='disabled')
+        self._set_progress(0)
         self._set_status(self.t('status_starting'))
-        threading.Thread(target=self._worker, args=(urls, target_dir), daemon=True).start()
+        args = (urls, self.config_data['download_dir'], self._media)
+        threading.Thread(target=self._worker, args=args, daemon=True).start()
 
-    def _worker(self, urls, target_dir):
+    def _worker(self, urls, target_dir, media):
         succeeded = []
         failed = []
         total = len(urls)
@@ -455,7 +606,7 @@ class App(tk.Tk):
             else:
                 self.after(0, self._update_progress, 0, self.t('status_fetching'))
             try:
-                filepath, info = download_video(url, target_dir, progress_hook=self._progress_hook)
+                filepath, info = download_video(url, target_dir, progress_hook=self._progress_hook, media=media)
                 if filepath and os.path.exists(filepath):
                     succeeded.append((url, filepath, info or {}))
                 else:
@@ -469,7 +620,7 @@ class App(tk.Tk):
         if status == 'downloading':
             total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
             done = d.get('downloaded_bytes') or 0
-            pct = (done / total * 100) if total else 0
+            pct = min(done / total * 100, 100) if total else 0
             speed = d.get('speed') or 0
             speed_str = f'{speed / 1024 / 1024:.1f} MB/s' if speed else ''
             text = self.t('status_downloading_pct', pct=int(pct), speed=speed_str).strip()
@@ -478,42 +629,39 @@ class App(tk.Tk):
             self.after(0, self._update_progress, 100, self.t('status_processing'))
 
     def _update_progress(self, pct, text):
-        self._progress['value'] = pct
+        self._set_progress(pct / 100)
         self._set_status(text)
 
     def _on_done(self, succeeded, failed, total):
-        for b in self._buttons:
-            b.config(state='normal')
+        self._busy = False
+        for w in (self._btn, self._mode_switch, self._format_switch):
+            w.configure(state='normal')
 
         if total == 1:
             if succeeded:
                 _url, filepath, info = succeeded[0]
-                title = info.get('title') or 'video'
+                title = info.get('title') or os.path.basename(filepath)
                 uploader = info.get('uploader') or info.get('channel') or ''
                 duration = format_duration(info.get('duration')) or ''
                 meta = ' · '.join(x for x in (uploader, duration) if x)
-                self._info_var.set(f'{title}\n{meta}' if meta else title)
-                self._progress['value'] = 100
-                self._set_status(self.t('status_saved', name=os.path.basename(filepath)), color='#070')
+                self._info.configure(text=f'{title}\n{meta}' if meta else title)
+                self._set_progress(1)
+                self._set_status(self.t('status_saved', name=os.path.basename(filepath)), OK)
             else:
                 _url, err = failed[0]
-                self._info_var.set('')
-                self._progress['value'] = 0
-                self._set_status(self.t('status_failed', err=err), color='#a00')
+                self._set_progress(0)
+                self._set_status(self.t('status_failed', err=err), ERR)
             return
 
         n_ok = len(succeeded)
-        if not failed:
-            self._progress['value'] = 100
-            self._info_var.set('')
-            self._set_status(self.t('status_batch_done', ok=n_ok, total=total), color='#070')
-            return
-
-        color = '#a00' if n_ok == 0 else '#aa6600'
-        self._progress['value'] = (n_ok / total) * 100
-        self._set_status(self.t('status_batch_done', ok=n_ok, total=total), color=color)
-        lines = [f'• {url}\n   ({err})' for url, err in failed]
-        self._info_var.set(self.t('failed_header') + '\n' + '\n'.join(lines))
+        self._set_progress(n_ok / total)
+        color = OK if not failed else WARN if n_ok else ERR
+        self._set_status(self.t('status_batch_done', ok=n_ok, total=total), color)
+        if failed:
+            lines = [f'• {truncate(url, 70)}\n   ({truncate(err, 90)})' for url, err in failed[:3]]
+            if len(failed) > 3:
+                lines.append(f'• +{len(failed) - 3}')
+            self._info.configure(text=self.t('failed_header') + '\n' + '\n'.join(lines))
 
 
 def self_test():

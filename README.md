@@ -1,7 +1,7 @@
 # YTD — YouTube Downloader
 
-A small desktop YouTube downloader. Paste a URL, hit Download, choose where to
-save the MP4. Tkinter UI, `yt-dlp` under the hood, `ffmpeg` bundled.
+A small desktop YouTube downloader. Paste a link and save it as **MP4** (video)
+or **MP3** (audio only). `yt-dlp` under the hood, `ffmpeg` bundled.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 
@@ -9,20 +9,22 @@ save the MP4. Tkinter UI, `yt-dlp` under the hood, `ffmpeg` bundled.
 
 ## Features
 
-- One-field UI — paste a YouTube URL, press Enter, done.
-- Downloads the best available video + audio and merges into MP4.
+- One-field UI — paste a YouTube URL, press Enter, done. Batch mode takes one URL per line.
+- MP4 with the best available video + audio, or MP3 (192 kbps) with the title in the tags.
+- Light and dark themes; English and Portuguese.
 - Live progress bar with download speed.
 - Configurable download folder — set once on first launch, change anytime
-  via **Configurações → Pasta de download...**
+  with the **Change...** button.
 - Files are named after the video title (sanitized).
-- Bundled `ffmpeg` in the released executables — no extra installs.
-- Pre-built binaries for **Windows** and **Linux** on every tagged release.
+- Bundled `ffmpeg` in the released packages — no extra installs.
+- Installers for **Windows**, **macOS** and **Linux**, on Intel/AMD and ARM.
 
 ## Where the config lives
 
-The download folder is persisted across sessions in:
+The download folder, language, theme and format are persisted across sessions in:
 
-- **Linux/macOS:** `~/.config/ytd/config.json` (or `$XDG_CONFIG_HOME/ytd/`)
+- **Linux:** `~/.config/ytd/config.json` (or `$XDG_CONFIG_HOME/ytd/`)
+- **macOS:** `~/Library/Application Support/ytd/config.json`
 - **Windows:** `%APPDATA%\ytd\config.json`
 
 ## Why a desktop app
@@ -30,16 +32,33 @@ The download folder is persisted across sessions in:
 YouTube actively blocks downloads from datacenter IPs (cloud hosts / VPS).
 Running on your own machine uses your residential IP, which is what
 `yt-dlp` is designed for. The previous Streamlit version was migrated to
-a native Tkinter app for this reason.
+a native desktop app for this reason.
 
-## Install — pre-built binary (recommended)
+## Install
 
-Grab the latest from the [Releases page](https://github.com/helio-nogueira-cardoso/ytd/releases):
-
-- **Windows:** `ytd.exe` — double-click to run.
-- **Linux:** `ytd` — `chmod +x ytd && ./ytd`.
-
+Grab the file for your system from the
+[Releases page](https://github.com/helio-nogueira-cardoso/ytd/releases).
 No Python or `ffmpeg` install needed.
+
+| System | File |
+|---|---|
+| Windows 10/11 (most PCs) | `YTD-*-windows-x64-setup.exe` |
+| Windows 11 on ARM | `YTD-*-windows-arm64-setup.exe` |
+| Windows, no install | `YTD-*-windows-*-portable.zip` |
+| macOS, Apple Silicon (M1 or newer) | `YTD-*-macos-apple-silicon.dmg` |
+| macOS, Intel | `YTD-*-macos-intel.dmg` |
+| Debian 12+, Ubuntu 22.04+, Mint 21+ | `ytd_*_amd64.deb` (ARM: `arm64`) |
+| Fedora, openSUSE Tumbleweed | `ytd-*.x86_64.rpm` (ARM: `aarch64`) |
+| Arch and other distros (glibc 2.35+) | `YTD-*-x86_64.AppImage` or `.tar.gz` |
+
+- **Linux:** `sudo apt install ./ytd_*_amd64.deb` or
+  `sudo dnf install ./ytd-*.x86_64.rpm`. For the AppImage:
+  `chmod +x YTD-*.AppImage`, then double-click it.
+- **macOS:** open the `.dmg` and drag YTD to Applications. The app is not
+  notarized by Apple, so the first launch is blocked: go to System Settings →
+  Privacy & Security and click **Open Anyway**.
+- **Windows:** the installer is not signed. If SmartScreen appears, click
+  **More info → Run anyway**.
 
 ## Install — from source
 
@@ -55,39 +74,26 @@ python main.py
 Requires Python 3.10+. On Linux you may need `python3-tk` (Debian/Ubuntu:
 `sudo apt install python3-tk`).
 
-## Building locally
-
-```bash
-pip install pyinstaller
-pyinstaller --onefile --windowed --name ytd \
-    --collect-all imageio_ffmpeg \
-    --collect-all yt_dlp \
-    --collect-all curl_cffi \
-    main.py
-```
-
-The binary lands in `dist/`.
-
 ## Releasing
 
-The GitHub Actions workflow `.github/workflows/build.yml` builds Windows
-and Linux binaries automatically on every tag matching `v*` and attaches
-them to a GitHub Release.
+`.github/workflows/build.yml` builds every package, installs it on clean
+systems, opens the app (`ytd --self-test`) and only then publishes. Bump
+`__version__` in `main.py`, then:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v2.0.0
+git push origin v2.0.0
 ```
 
-Watch the run under the repo's "Actions" tab. Artifacts also appear on
-manual runs (workflow_dispatch) for testing.
+To test without publishing, run the workflow by hand under the "Actions" tab.
 
 ## Project structure
 
 ```
 .
-├── main.py                       # Tkinter app + yt-dlp logic
-├── requirements.txt              # yt-dlp, curl-cffi, imageio-ffmpeg
+├── main.py                       # CustomTkinter app + yt-dlp logic
+├── packaging/                    # icons, .deb/.rpm/AppImage and Windows installer
+├── requirements.txt              # yt-dlp, curl-cffi, imageio-ffmpeg, customtkinter
 ├── .github/workflows/build.yml   # cross-platform release builds
 ├── .gitignore
 └── README.md
@@ -99,7 +105,8 @@ manual runs (workflow_dispatch) for testing.
   by YouTube. Usually only happens on cloud/VPS IPs; residential
   connections rarely hit this. Try again or switch network.
 - **`yt-dlp` errors after a YouTube change** — bump the dep:
-  `pip install --upgrade yt-dlp` (and rebuild the binary if you ship one).
+  `pip install --upgrade yt-dlp`. Installed apps bundle `yt-dlp`, so they need
+  a new release; HTTP 403 on every video is the usual sign.
 - **Linux: `ModuleNotFoundError: No module named 'tkinter'`** — install
   the Tk binding for Python: `sudo apt install python3-tk`.
 

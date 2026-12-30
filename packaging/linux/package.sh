@@ -49,7 +49,7 @@ cat > "$work/ytd.spec" <<EOF
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 %global _build_id_links none
-%global _binary_payload w9.xzdio
+%global _binary_payload w10.zstdio
 Name: ytd
 Version: $version
 Release: 1

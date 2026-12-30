@@ -55,6 +55,7 @@ jobs:
           if [[ $RUNNER_OS == macOS ]]; then name=YTD; extra=(--osx-bundle-identifier io.github.helio-nogueira-cardoso.ytd); fi
           pyinstaller --noconfirm --windowed --name "$name" --icon packaging/ytd.png \
             --add-data "packaging/ytd-256.png${sep}packaging" \
+            --add-data "packaging/ytd.ico${sep}packaging" --collect-all customtkinter \
             --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all curl_cffi \
             ${extra[@]+"${extra[@]}"} main.py
 
