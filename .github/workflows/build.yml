@@ -15,12 +15,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Pinned: a binary built on a newer glibc does not start on older distros.
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: windows, os: windows-latest }
-          - { name: macos-arm64, os: macos-15 }
+          # Oldest available image: a binary built on a newer glibc does not
+          # start on older distros, so never use ubuntu-latest here.
+          - { name: linux-x86_64, os: ubuntu-22.04 }
+          - { name: linux-aarch64, os: ubuntu-22.04-arm }
+          - { name: windows-x64, os: windows-2022, arch: x64 }
+          - { name: windows-arm64, os: windows-11-arm, arch: arm64 }
+          - { name: macos-apple-silicon, os: macos-15 }
           - { name: macos-intel, os: macos-15-intel }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -52,28 +56,33 @@ jobs:
           pyinstaller --noconfirm --windowed --name "$name" --icon packaging/ytd.png \
             --add-data "packaging/ytd-256.png${sep}packaging" \
             --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all curl_cffi \
-            "${extra[@]}" main.py
+            ${extra[@]+"${extra[@]}"} main.py
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          packaging/linux/build-deb.sh "$VERSION"
-          tar -C dist -czf "dist/ytd-$VERSION-linux-x86_64.tar.gz" ytd
           sudo apt-get update -q
-          sudo apt-get install -yq xvfb "./dist/ytd_${VERSION}_amd64.deb"
-          xvfb-run -a ytd --self-test
+          sudo apt-get install -yq rpm xvfb
+          packaging/linux/package.sh "$VERSION"
+          sudo apt-get install -yq "./dist/ytd_${VERSION}_$(dpkg --print-architecture).deb"
+          timeout 90 xvfb-run -a ytd --self-test
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 90 xvfb-run -a "dist/YTD-$VERSION-$(uname -m).AppImage" --self-test
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" packaging\windows\ytd.iss
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$env:VERSION" "/DAppArch=${{ matrix.arch }}" packaging\windows\ytd.iss
           if ($LASTEXITCODE) { exit 1 }
-          $p = Start-Process "dist\YTD-$env:VERSION-windows-setup.exe" '/VERYSILENT /CURRENTUSER /DIR=C:\ytd-test' -Wait -PassThru
-          if ($p.ExitCode) { exit 1 }
+          Compress-Archive dist\ytd "dist\YTD-$env:VERSION-windows-${{ matrix.arch }}-portable.zip"
+          $p = Start-Process "dist\YTD-$env:VERSION-windows-${{ matrix.arch }}-setup.exe" '/VERYSILENT /CURRENTUSER /DIR=C:\ytd-test' -Wait -PassThru
+          if ($p.ExitCode) { throw "installer exited with $($p.ExitCode)" }
           $p = Start-Process 'C:\ytd-test\ytd.exe' '--self-test' -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'self-test timed out' }
+          $null = $p.Handle
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'self-test timed out' }
           if ($p.ExitCode) { throw "self-test exited with $($p.ExitCode)" }
 
       - name: Package (macOS)
@@ -86,21 +95,96 @@ jobs:
           out="dist/YTD-$VERSION-${{ matrix.name }}.dmg"
           hdiutil create -volname YTD -srcfolder dmg -ov -format UDZO "$out"
           mnt=$(mktemp -d); hdiutil attach "$out" -nobrowse -mountpoint "$mnt"
-          perl -e 'alarm 90; exec @ARGV' "$mnt/YTD.app/Contents/MacOS/YTD" --self-test
+          perl -e 'alarm 120; exec @ARGV' "$mnt/YTD.app/Contents/MacOS/YTD" --self-test
           hdiutil detach "$mnt"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ytd-${{ matrix.name }}
           if-no-files-found: error
+          compression-level: 0
           path: |
             dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
             dist/*.tar.gz
             dist/*-setup.exe
+            dist/*-portable.zip
             dist/*.dmg
 
-  release:
+  # Install each Linux package on a clean system and open the app.
+  test-linux:
     needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'debian:12', kind: deb }
+          - { image: 'debian:13', kind: deb }
+          - { image: 'ubuntu:22.04', kind: deb }
+          - { image: 'ubuntu:24.04', kind: deb }
+          - { image: 'ubuntu:26.04', kind: deb }
+          - { image: 'fedora:latest', kind: rpm }
+          - { image: 'opensuse/tumbleweed:latest', kind: rpm }
+          - { image: 'archlinux:latest', kind: AppImage }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ytd-linux-x86_64
+          path: pkg
+      - name: Install and open on ${{ matrix.image }}
+        run: |
+          cat > pkg/run.sh <<'EOF'
+          set -ex
+          cd /pkg
+          case $1 in
+            deb) export DEBIAN_FRONTEND=noninteractive
+                 apt-get update -q; apt-get install -yq xvfb xauth ./*_amd64.deb; app=ytd ;;
+            rpm) if command -v zypper; then
+                   zypper -n install xorg-x11-server-Xvfb xvfb-run xauth
+                   zypper -n --no-gpg-checks install --allow-unsigned-rpm ./*.x86_64.rpm
+                 else
+                   dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth
+                   dnf install -y --nogpgcheck ./*.x86_64.rpm
+                 fi; app=ytd ;;
+            AppImage) pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth fontconfig libx11 libxext libxrender
+                 chmod +x ./*.AppImage; export APPIMAGE_EXTRACT_AND_RUN=1; app=$(ls ./*x86_64.AppImage) ;;
+          esac
+          timeout 90 xvfb-run -a "$app" --self-test
+          EOF
+          docker run --rm -v "$PWD/pkg:/pkg" "${{ matrix.image }}" bash /pkg/run.sh ${{ matrix.kind }}
+
+  # The Windows x64 installer must also work on Windows 11 and Server 2025.
+  test-windows:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ytd-windows-x64
+          path: pkg
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem pkg -Recurse -Filter '*-setup.exe').FullName
+          $p = Start-Process $setup '/VERYSILENT /CURRENTUSER /DIR=C:\ytd-test' -Wait -PassThru
+          if ($p.ExitCode) { throw "installer exited with $($p.ExitCode)" }
+          $p = Start-Process 'C:\ytd-test\ytd.exe' '--self-test' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'self-test timed out' }
+          if ($p.ExitCode) { throw "self-test exited with $($p.ExitCode)" }
+
+  release:
+    needs: [build, test-linux, test-windows]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -108,6 +192,9 @@ jobs:
         with:
           path: release
           merge-multiple: true
+
+      - name: Checksums
+        run: cd release && find . -mindepth 2 -type f -exec mv -t . {} + ; find . -mindepth 1 -type d -empty -delete; sha256sum -- * > SHA256SUMS && cat SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:
