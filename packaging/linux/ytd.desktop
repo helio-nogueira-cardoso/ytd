@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=YTD
+GenericName=YouTube Downloader
+GenericName[pt_BR]=Baixador de vídeos do YouTube
+Comment=Download YouTube videos as MP4
+Comment[pt_BR]=Baixa vídeos do YouTube em MP4
+Exec=ytd
+Icon=ytd
+Terminal=false
+Categories=AudioVideo;
+Keywords=youtube;video;baixar;download;
+StartupWMClass=Ytd

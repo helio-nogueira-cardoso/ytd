@@ -1,6 +1,7 @@
 import json
 import locale
 import os
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -14,6 +15,14 @@ try:
     FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 except Exception:
     FFMPEG_PATH = None
+
+
+__version__ = '2.0.0'
+
+
+def resource_path(name):
+    base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, 'packaging', name)
 
 
 def config_dir():
@@ -238,7 +247,12 @@ def _download_once(url, target_dir, fmt, progress_hook=None):
 
 class App(tk.Tk):
     def __init__(self):
-        super().__init__()
+        super().__init__(className='Ytd')
+        try:
+            self._icon = tk.PhotoImage(file=resource_path('ytd-256.png'))
+            self.iconphoto(True, self._icon)
+        except tk.TclError:
+            pass
         self.geometry('600x460')
         self.minsize(600, 440)
         self.configure(padx=24, pady=20)
@@ -502,7 +516,20 @@ class App(tk.Tk):
         self._info_var.set(self.t('failed_header') + '\n' + '\n'.join(lines))
 
 
+def self_test():
+    # Used by the release build: proves the packaged app opens on that system.
+    app = App()
+    app.update_idletasks()
+    app.destroy()
+    subprocess.run([FFMPEG_PATH, '-version'], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    with yt_dlp.YoutubeDL({'impersonate': ImpersonateTarget('chrome'), 'quiet': True}):
+        pass
+
+
 def main():
+    if '--self-test' in sys.argv:
+        self_test()
+        return
     App().mainloop()
 
 
